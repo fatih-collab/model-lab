@@ -100,11 +100,12 @@ export function LiveChip({ label = 'Kamera aktif', color = 'bg-olive' }) {
   );
 }
 
-export function LoadingOverlay({ title }) {
+export function LoadingOverlay({ title, note }) {
   return (
     <div className="absolute inset-0 bg-ink/75 backdrop-blur-sm flex flex-col items-center justify-center text-paper z-20 text-center px-6 gm-page">
       <span className="gm-spinner mb-6" />
       <h3 key={title} className="gm-rise font-serif text-[28px] leading-tight">{title}</h3>
+      {note && <p className="mt-4 max-w-xs text-[14px] leading-relaxed text-paper/75">{note}</p>}
     </div>
   );
 }

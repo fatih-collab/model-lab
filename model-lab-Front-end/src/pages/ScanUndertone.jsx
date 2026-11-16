@@ -69,7 +69,8 @@ const ScanUndertone = () => {
 
   useEffect(() => {
     if (status !== 'loading') return undefined;
-    const id = setInterval(() => setStep((s) => Math.min(s + 1, LOADING_STEPS.length - 1)), 1800);
+    // Analisis di server CPU butuh ±30 detik (face parsing FaRL + ConvNeXt 5 fold), jadi langkah berganti pelan.
+    const id = setInterval(() => setStep((s) => Math.min(s + 1, LOADING_STEPS.length - 1)), 6000);
     return () => clearInterval(id);
   }, [status]);
 
@@ -128,7 +129,10 @@ const ScanUndertone = () => {
             messages={messages}
             overlay={status === 'kamera' && <WristGuide frameSize={frameSize} ok={check?.ok} progress={0} />}
           >
-            {status === 'loading' && <LoadingOverlay title={LOADING_STEPS[step]} />}
+            {status === 'loading' && (
+              <LoadingOverlay title={LOADING_STEPS[step]}
+                note="Analisis butuh sekitar 30 detik. Jangan tutup atau muat ulang halaman ini." />
+            )}
           </CameraStage>
           {status === 'kamera' && (
             <button

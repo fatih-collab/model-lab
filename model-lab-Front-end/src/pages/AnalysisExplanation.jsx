@@ -33,7 +33,7 @@ const GATEKEEPER = [
   },
   {
     title: 'Wajah menentukan season spesifik',
-    desc: 'Setelah keluarga terkunci, model wajah (DINOv3 + SegFormer) membaca mata, bibir, rambut, dan kontras untuk memilih season yang paling pas.',
+    desc: 'Setelah keluarga terkunci, model wajah (ConvNeXt + LightGBM, dengan face parsing FaRL) membaca mata, bibir, rambut, dan kontras untuk memilih season yang paling pas.',
   },
 ];
 

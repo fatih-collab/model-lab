@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiChevronDown } from 'react-icons/fi';
+import { FiArrowUpRight, FiChevronDown } from 'react-icons/fi';
+import { api } from '../lib/api';
 import logoTile from '../assets/logo-tile.webp';
 import '../landing.css';
 
@@ -19,6 +20,28 @@ const MENU_ITEMS = [
 ];
 
 const CLOSE_DELAY_MS = 320;
+
+// Label status server, dibaca dari /api/health (bukan hiasan).
+const SERVER_STATUS = {
+  checking: 'Memeriksa server...',
+  ready: 'AI siap memindai',
+  loading: 'Menyiapkan model',
+  offline: 'Server tidak aktif',
+};
+
+function useServerStatus() {
+  const [status, setStatus] = useState('checking');
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.health(ctrl.signal)
+      .then((h) => setStatus(h?.undertone_ready && h?.season_ready ? 'ready' : 'loading'))
+      .catch((err) => {
+        if (err.name !== 'AbortError') setStatus('offline');
+      });
+    return () => ctrl.abort();
+  }, []);
+  return status;
+}
 
 function LogoMenu({ open, onEnter, onLeave, onBlur }) {
   const count = MENU_ITEMS.length;
@@ -45,6 +68,7 @@ function LogoMenu({ open, onEnter, onLeave, onBlur }) {
 
 export default function Landing() {
   const [open, setOpen] = useState(false);
+  const serverStatus = useServerStatus();
   const artRef = useRef(null);
   const closeTimer = useRef(0);
   const overMenu = useRef(false); // kursor sedang di atas menu: jangan menutup karena logo kehilangan hover
@@ -123,27 +147,29 @@ export default function Landing() {
 
   return (
     <div className="gm-landing">
-      <main className="studio-footer" aria-label="GlowMatch — analisis warna personal">
+      <main className="studio-footer" aria-label="GlowMatch, analisis warna personal">
         <div className="studio-topline">
           <div className="wordmark" role="img" aria-label="GlowMatch">
             <img className="wordmark-mark" src={logoTile} alt="" width="32" height="32" />
             <span>glowmatch<span className="wordmark-period">.</span></span>
           </div>
-          <div className="studio-descriptor">WARNA YANG PAS.<br />PERCAYA DIRI, SETIAP HARI.</div>
-          <div className="availability"><span aria-hidden="true" />AI SIAP MEMINDAI</div>
+          <div className={`availability is-${serverStatus}`} role="status" aria-live="polite">
+            <span className="availability-dot" aria-hidden="true" />{SERVER_STATUS[serverStatus]}
+          </div>
         </div>
 
         <div className="studio-main">
           <div className="studio-story">
-            <div className="eyebrow"><span className="eyebrow-line" /> PERSONAL COLOR ANALYSIS BERTENAGA AI</div>
             <h1>Temukan warnamu.<br />Pancarkan <em>cahayamu.</em></h1>
             <p className="studio-intro">
-              Kenali season warnamu lewat analisis AI.<br />
-              Dari wajah, kulit, hingga undertone pergelangan tangan,<br className="desktop-break" /> hasilnya personal dan siap dipakai.
+              Foto wajah dan pergelangan tanganmu, lalu AI menentukan<br className="desktop-break" /> season dan palet warna yang paling cocok.
             </p>
             <Link to="/scan-wajah" className="conversation">
-              <span className="conversation-icon" aria-hidden="true">↗</span>
-              <div><span className="conversation-label">SIAP MULAI?</span><p>Mulai analisis sekarang.</p></div>
+              <span className="conversation-icon" aria-hidden="true"><FiArrowUpRight /></span>
+              <span className="conversation-text">
+                <span className="conversation-label">Siap mulai?</span>
+                <span className="conversation-title">Mulai analisis wajah</span>
+              </span>
             </Link>
           </div>
 
@@ -164,15 +190,6 @@ export default function Landing() {
             <LogoMenu open={open} onEnter={onMenuEnter} onLeave={onMenuLeave} onBlur={onBlurMenu} />
           </div>
         </div>
-
-        <footer className="footer-bottom">
-          <div className="footer-bottom-main">
-            <p className="bottom-manifesto">Kenali warna.<br /><em>Percaya diri.</em></p>
-            <div className="display-navigation" aria-label="Alur analisis">
-              <span>Pindai wajah</span><span>Cek undertone</span><span>Palet season</span><span>Unduh PDF</span>
-            </div>
-          </div>
-        </footer>
       </main>
     </div>
   );

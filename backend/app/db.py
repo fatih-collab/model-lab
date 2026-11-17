@@ -4,14 +4,17 @@ File database disimpan di backend/glowmatch.db (atau sesuai GLOWMATCH_DB_PATH).
 """
 from __future__ import annotations
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.models import Base
 import json
+import logging
 import os
 import sqlite3
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -43,6 +46,25 @@ from app.models import (
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DB_PATH = Path(os.environ.get("GLOWMATCH_DB_PATH", str(BACKEND_DIR / "glowmatch.db")))
+log = logging.getLogger("glowmatch.db")
+
+CONNECT_ATTEMPTS = 3
+CONNECT_BACKOFF_S = 1.5
+
+
+def connect_with_retry(connect, transient_error: type[BaseException], attempts: int = CONNECT_ATTEMPTS,
+                       backoff: float = CONNECT_BACKOFF_S, sleep=time.sleep):
+    """Buka koneksi baru; ulangi bila gagal sementara (DNS sesaat gagal, jaringan putus, Neon masih bangun).
+    Terlihat di log produksi: 'failed to resolve host ... Temporary failure in name resolution' -> HTTP 500."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return connect()
+        except transient_error as exc:
+            if attempt == attempts:
+                raise
+            log.warning("Koneksi database gagal (percobaan %d/%d), coba lagi: %s",
+                        attempt, attempts, str(exc).splitlines()[0][:200])
+            sleep(backoff * attempt)
 
 
 def get_connection() -> sqlite3.Connection:
@@ -268,8 +290,13 @@ class Database:
             "connect_args": connect_args,
         }
 
-        if database_url.startswith("postgresql"):
-            connect_args["connect_timeout"] = 10
+        is_postgres = database_url.startswith("postgresql")
+
+        if is_postgres:
+            # Neon yang baru "bangun" + jaringan lambat bisa butuh >10 detik untuk koneksi baru (terukur 5-13 s).
+            connect_args["connect_timeout"] = 30
+            # TCP keepalive: koneksi idle di pool tidak diam-diam diputus router/NAT.
+            connect_args.update(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
 
         elif database_url.startswith("sqlite"):
             connect_args["check_same_thread"] = False
@@ -284,6 +311,14 @@ class Database:
             database_url,
             **engine_options,
         )
+        self._keepalive: tuple[threading.Event, threading.Thread] | None = None
+
+        if is_postgres:
+            dbapi = self.engine.dialect.loaded_dbapi
+
+            @event.listens_for(self.engine, "do_connect")
+            def _connect_with_retry(dialect, conn_rec, cargs, cparams):
+                return connect_with_retry(lambda: dbapi.connect(*cargs, **cparams), dbapi.OperationalError)
 
         self.session_factory = sessionmaker(
             bind=self.engine,
@@ -742,7 +777,35 @@ class Database:
 
         return True
 
+    def start_keepalive(self, interval: float) -> None:
+        """Ping database tiap `interval` detik di thread latar.
+
+        Neon paket gratis mematikan compute setelah ±5 menit tanpa query; permintaan pertama sesudahnya menunggu
+        compute menyala + koneksi baru (terukur 5-13 detik, kadang gagal DNS). Ping < 5 menit menjaganya tetap
+        hidup dan menjaga koneksi di pool tetap terbuka. interval <= 0 mematikan fitur ini.
+        """
+        if interval <= 0 or self._keepalive is not None:
+            return
+        stop = threading.Event()
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    self.check_connection()
+                except Exception as exc:                      # jaringan putus sementara: coba lagi di putaran berikut
+                    log.warning("Ping database gagal: %s", str(exc).splitlines()[0][:200])
+
+        thread = threading.Thread(target=loop, name="db-keepalive", daemon=True)
+        thread.start()
+        self._keepalive = (stop, thread)
+        log.info("Keepalive database aktif: ping tiap %.0f detik.", interval)
+
     def dispose(self) -> None:
         """Menutup koneksi database."""
 
+        if self._keepalive is not None:
+            stop, thread = self._keepalive
+            stop.set()
+            thread.join(timeout=5)
+            self._keepalive = None
         self.engine.dispose()

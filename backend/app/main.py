@@ -139,6 +139,10 @@ def create_app(
                 "Database connection established."
             )
 
+            # Hanya database produksi (Neon); database injeksi test tidak di-ping.
+            if database is None:
+                app_database.start_keepalive(settings.db_keepalive_seconds)
+
             # Pertahankan service machine learning yang sudah ada.
             if service is not None:
                 app.state.service = service

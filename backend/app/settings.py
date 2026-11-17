@@ -121,6 +121,11 @@ class Settings:
         default_factory=lambda: _env("MIGRATION_DATABASE_URL", "").strip()
     )
 
+    # Ping database tiap N detik agar Neon (scale-to-zero ±5 menit) tidak tidur. 0 = mati.
+    db_keepalive_seconds: float = field(
+        default_factory=lambda: float(_env("DB_KEEPALIVE_SECONDS", "240"))
+    )
+
     # --------------------------------------------------------
     # Chat AI (9router, endpoint OpenAI-compatible)
     # --------------------------------------------------------

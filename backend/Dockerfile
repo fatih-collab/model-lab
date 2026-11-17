@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # GlowMatch API — FastAPI + PyTorch CPU.
 # Artefak model TIDAK di-bake ke image (besar & sebagian gated); di-mount sebagai volume:
 #   /app/models/undertone   artefak Kaggle modul undertone   (hasil extract_models.py collect/repack)

@@ -130,14 +130,20 @@ def create_app(
         app.state.database = app_database
 
         try:
-            # Pastikan database tersedia.
-            await run_in_threadpool(
-                app_database.check_connection
-            )
-
-            logger.info(
-                "Database connection established."
-            )
+            # Cek database. Jaringan putus saat startup (mis. WiFi kampus) TIDAK boleh mematikan API: model tetap
+            # dimuat, request berikutnya membuka koneksi baru (dengan coba ulang) begitu jaringan pulih.
+            try:
+                await run_in_threadpool(
+                    app_database.check_connection
+                )
+                logger.info(
+                    "Database connection established."
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Database belum terjangkau saat startup, API tetap berjalan: %s",
+                    str(exc).splitlines()[0][:200],
+                )
 
             # Hanya database produksi (Neon); database injeksi test tidak di-ping.
             if database is None:

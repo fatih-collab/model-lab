@@ -5,10 +5,12 @@ File database disimpan di backend/glowmatch.db (atau sesuai GLOWMATCH_DB_PATH).
 from __future__ import annotations
 
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.models import Base
+import functools
 import json
 import logging
 import os
@@ -32,7 +34,7 @@ from sqlalchemy import (
     text,
 )
 
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import defer, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.color_recommendations import RECOMMENDATIONS
@@ -47,6 +49,22 @@ from app.models import (
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DB_PATH = Path(os.environ.get("GLOWMATCH_DB_PATH", str(BACKEND_DIR / "glowmatch.db")))
 log = logging.getLogger("glowmatch.db")
+
+
+def retry_on_disconnect(method):
+    """Ulang SEKALI bila koneksi database putus di tengah query (terlihat di produksi: 'server closed the connection
+    unexpectedly' saat jaringan ke Neon tidak stabil). SQLAlchemy membuang koneksi rusak, jadi percobaan kedua
+    memakai koneksi baru. Hanya untuk operasi baca / idempoten — operasi tulis tidak diulang agar tidak ganda."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except OperationalError as exc:
+            log.warning("%s gagal (koneksi putus), diulang sekali: %s", method.__name__,
+                        str(exc).splitlines()[0][:200])
+            return method(self, *args, **kwargs)
+    return wrapper
+
 
 CONNECT_ATTEMPTS = 3
 CONNECT_BACKOFF_S = 1.5
@@ -365,6 +383,7 @@ class Database:
             "notes": profile.notes or "",
         }
 
+    @retry_on_disconnect
     def resolve_session(
         self,
         token: str | None,
@@ -437,6 +456,7 @@ class Database:
 
             return new_token, user_session.id
 
+    @retry_on_disconnect
     def get_profile(self, session_id: int) -> dict:
         """Mengambil profil milik sesi pengguna."""
 
@@ -491,6 +511,7 @@ class Database:
     def _history_dict(
         history: AnalysisHistory,
         profile: Profile,
+        include_analysis: bool = True,
     ) -> dict:
         """Mengubah ORM history menjadi dictionary API."""
 
@@ -515,7 +536,9 @@ class Database:
             "user_name": profile.name,
             "user_gender": profile.gender,
             "user_age": profile.age,
-            "analysis_result": history.analysis_result_json,
+            # Daftar riwayat tidak membawa hasil analisis lengkap (±20 KB/baris, tidak dipakai front-end):
+            # payload 4x lebih kecil -> tidak mudah macet di jaringan yang tidak stabil.
+            "analysis_result": history.analysis_result_json if include_analysis else None,
             "selected_season": history.selected_season_json,
             # Riwayat lama (sebelum kolom ini ada) memakai data Excel terkini.
             "recommendations": (
@@ -602,6 +625,7 @@ class Database:
 
             return self._history_dict(history, profile)
 
+    @retry_on_disconnect
     def get_history(
         self,
         session_id: int,
@@ -619,6 +643,7 @@ class Database:
                     AnalysisHistory.profile_id == Profile.id,
                 )
                 .where(Profile.session_id == session_id)
+                .options(defer(AnalysisHistory.analysis_result_json))
                 .order_by(
                     AnalysisHistory.created_at.desc(),
                     AnalysisHistory.id.desc(),
@@ -627,7 +652,7 @@ class Database:
             ).all()
 
             return [
-                self._history_dict(history, profile)
+                self._history_dict(history, profile, include_analysis=False)
                 for history, profile in rows
             ]
 
@@ -695,6 +720,7 @@ class Database:
             select(Profile).where(Profile.session_id == session_id)
         )
 
+    @retry_on_disconnect
     def get_saved_results(self, session_id: int) -> list[dict]:
         """Mengambil hasil yang disimpan pengguna."""
 

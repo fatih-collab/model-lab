@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # GlowMatch Web — build Vite lalu disajikan nginx. nginx juga mem-proxy /api ke service "api" (satu origin, tanpa CORS).
 
 FROM node:22-slim AS build

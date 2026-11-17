@@ -9,48 +9,50 @@ const Riwayat = () => {
   const { result } = useAnalysis();
   const [historyList, setHistoryList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [openId, setOpenId] = useState(null);
 
   const fmtDate = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
   const fmtTime = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' });
 
+  // Tanggal tidak valid tidak boleh melempar RangeError (dulu membuat loading berhenti selamanya).
+  const when = (value) => {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? { date: '-', time: '' } : { date: fmtDate.format(d), time: fmtTime.format(d) };
+  };
+
+  const toRow = (item) => {
+    let palettes;
+    try {
+      palettes = palettesFromHistory({
+        ...item,
+        recommendations: item.recommendations || item.selected_season?.palette?.rekomendasi || null,
+      });
+    } catch {
+      palettes = null;                       // data lama/tidak lengkap: tampilkan tanpa palet, jangan gagal total
+    }
+    return {
+      ...item,
+      season: item.season_name || item.season,
+      detected: item.detected_season || item.detected,
+      palettes,
+      ...when(item.created_at || item.savedAt),
+    };
+  };
+
   const fetchHistory = async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      // Coba ambil dari database backend
       const data = await api.getHistory(50);
-      if (Array.isArray(data) && data.length > 0) {
-        setHistoryList(
-          data.map((item) => {
-            const d = new Date(item.created_at || Date.now());
-            return {
-              ...item,
-              season: item.season_name,
-              detected: item.detected_season,
-              palettes: palettesFromHistory({
-                ...item,
-                recommendations:
-                  item.recommendations || item.selected_season?.palette?.rekomendasi || null,
-              }),
-              date: fmtDate.format(d),
-              time: fmtTime.format(d),
-            };
-          })
-        );
-        setLoading(false);
-        return;
-      }
-    } catch {
-      // Backend offline, fallback ke localStorage
+      setHistoryList((Array.isArray(data) ? data : []).map(toRow));
+    } catch (err) {
+      // Server/database sedang bermasalah: tampilkan riwayat yang terakhir dimuat sesi ini (bila ada) + pesan.
+      setHistoryList(loadHistory().map(toRow));
+      setLoadError(err?.message || 'Riwayat belum bisa dimuat dari server.');
+    } finally {
+      setLoading(false);                     // selalu berhenti, apa pun yang terjadi
     }
-
-    // Fallback localStorage
-    const local = loadHistory().map((h) => {
-      const d = new Date(h.savedAt);
-      return { ...h, date: fmtDate.format(d), time: fmtTime.format(d) };
-    });
-    setHistoryList(local);
-    setLoading(false);
   };
 
   useEffect(() => {
@@ -84,7 +86,18 @@ const Riwayat = () => {
         </div>
       )}
 
-      {!loading && historyList.length === 0 && (
+      {!loading && loadError && (
+        <div className="gm-rise mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-[20px] border border-line px-6 py-4">
+          <p className="text-[15px] text-gray-600">
+            Riwayat belum bisa dimuat dari server: {loadError}
+          </p>
+          <button type="button" onClick={fetchHistory} className="gm-btn-ghost gm-btn-sm self-start sm:self-auto">
+            Coba lagi
+          </button>
+        </div>
+      )}
+
+      {!loading && !loadError && historyList.length === 0 && (
         <div className="gm-rise text-center py-20 space-y-8 border-y border-line">
           <p className="gm-title text-[34px] text-gray-500">Belum ada riwayat.</p>
           <Link to="/scan-wajah" className="gm-btn">Mulai analisis pertama <FiArrowRight /></Link>
